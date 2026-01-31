@@ -1,0 +1,42 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.env
+
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb~
+
+# OS
+Thumbs.db
+desktop.ini
+
+# RAG/ML artifacts (generated)
+Data/qdrant_db/
+Data/images/
+Data/figures/
+Data/Extraction.html
+Data/Exploration.pdf
+Data/errors.json
+*.sqlite
+*.sqlite3
+
+# Experiment outputs (optional)
+misc/Chunks_V*.txt
+
+# ML caches (optional)
+.cache/
+**/.cache/
+**/wandb/
+**/mlruns/
+**/runs/
+**/lightning_logs/
+**/tensorboard/
