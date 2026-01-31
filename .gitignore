@@ -40,3 +40,5 @@ misc/Chunks_V*.txt
 **/runs/
 **/lightning_logs/
 **/tensorboard/
+
+figures/
