@@ -1,0 +1,165 @@
+from unstructured.partition.pdf import partition_pdf
+from google import genai
+from PIL import Image
+import pytesseract
+from dotenv import load_dotenv
+import os
+
+# Step 1: Partition PDF using Unstructured
+elements = partition_pdf(
+    filename="../Data/db_normalization.pdf",
+    strategy="hi_res",  # High resolution - better layout detection
+    infer_table_structure=True,  # Better table handling
+    extract_images_in_pdf=True,  # EXTRACT IMAGES!
+    extract_image_block_types=["Image", "Table"],  # What to extract as images
+    languages=["eng"]
+)
+# we will end up with a massive list which will contain elements (eg: Title, NarrantiveText, Image, Table, etc)
+
+
+print(f"Total elements: {len(elements)}")
+
+# Step 2: The images are still just images, we need to OCR them to retrieve the text in them and also use Gemini to generate summaries/descriptions of the images in case the images contain diagrams, charts, tables, etc (not just text).
+
+load_dotenv()
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+
+def process_images(elements):
+    image_data = {}
+    
+    # we will iterate over all elements and find and process images.
+    for i, element in enumerate(elements):
+        if type(element).__name__ == "Image":
+            img_path = element.metadata.to_dict().get('image_path')
+            if not img_path:
+                continue
+            print(f"Processing image at path: {img_path}")
+            try:
+                # we get the OCR text from the image first
+                img = Image.open(img_path)
+                ocr_text = pytesseract.image_to_string(img, config='--psm 6 -c preserve_interword_spaces=1')
+                
+                # we write a prompt to give to gemini along with the image
+                prompt = f"""Analyze this image from the pdf db_normalization.pdf. You have to generate a description of what the image shows, especially focusing on any diagrams, tables, or charts present. Use the OCR text as reference. If the image shows a table, describe the columns/rows and any key values you can read. Do NOT invent numbers or labels that are not visible. If something is unclear, say so. Do not say any greeting or pleasantries or anything at the end, only provide the description and keep it upto a few sentences only. Here is the OCR text extracted from the image: '{ocr_text}'."""
+                
+                # we call the gemini api with our prompt and image
+                response = client.models.generate_content(
+                    model='models/gemma-3-27b-it',
+                    contents=[prompt, img]
+                )
+                
+                # we make a nice chunk of the image that has all the info we need
+                image_data[i] = {
+                    'element_index': i,
+                    'element_type': 'Image',
+                    'ocr': ocr_text,
+                    'description': response.text,
+                    'page': element.metadata.page_number,
+                    'combined': f"[IMAGE at element {i}]\nOCR Text: {ocr_text}\n\nAI Description: {response.text}"
+                }
+                
+                print(f"Processed image element {i} on page {element.metadata.page_number}")
+                
+            except Exception as e:
+                print(f"Error processing image {i}: {e}")
+                image_data[i] = {'error': str(e), 'element_index': i}
+    
+    return image_data
+
+# the table chunks will be the text of the tables along with their html if available
+def extract_table_html(elements):
+    table_html = {}
+    
+    # again simply iterate over all elements and find tables
+    for i, element in enumerate(elements):
+        if type(element).__name__ == "Table":
+            if hasattr(element.metadata, 'text_as_html') and element.metadata.text_as_html:
+                table_html[i] = {
+                    'element_index': i,
+                    'element_type': 'Table',
+                    'html': element.metadata.text_as_html,
+                    'text': element.text,
+                    'page': element.metadata.page_number
+                }
+    
+    return table_html
+
+# Process them
+image_data = process_images(elements)
+table_html = extract_table_html(elements)
+
+# Merge into one lookup dict
+enhanced_elements = {**image_data, **table_html}
+
+print(f"Enhanced {len(enhanced_elements)} elements (images + tables)")
+
+
+def create_enhanced_chunks_manual(elements, image_data, table_html, max_chars=2000):
+    """Build chunks manually, preserving element order"""
+    chunks = []
+    current_chunk = {
+        'id': 'chunk_0',
+        'text': '',
+        'metadata': {'page_numbers': set(), 'element_indices': []},
+        'elements': []
+    }
+    chunk_idx = 0
+    
+    for i, element in enumerate(elements):
+        element_type = type(element).__name__
+        
+        # Get text for this element
+        if i in image_data:
+            # Enhanced image
+            element_text = image_data[i]['combined']
+        elif i in table_html:
+            # Enhanced table
+            element_text = f"{element.text}\n\n[TABLE HTML]\n{table_html[i]['html']}"
+        else:
+            # Regular text
+            element_text = element.text
+        
+        # Check if adding this would exceed max size
+        if len(current_chunk['text']) + len(element_text) > max_chars and current_chunk['text']:
+            # Save current chunk and start new one
+            chunks.append(current_chunk)
+            chunk_idx += 1
+            current_chunk = {
+                'id': f'chunk_{chunk_idx}',
+                'text': '',
+                'metadata': {'page_numbers': set(), 'element_indices': []},
+                'elements': []
+            }
+        
+        # Add element to current chunk
+        current_chunk['text'] += f"\n\n{element_text}"
+        current_chunk['metadata']['page_numbers'].add(element.metadata.page_number)
+        current_chunk['metadata']['element_indices'].append(i)
+        current_chunk['elements'].append({
+            'index': i,
+            'type': element_type,
+            'page': element.metadata.page_number
+        })
+    
+    # Add final chunk
+    if current_chunk['text']:
+        chunks.append(current_chunk)
+    
+    # Convert sets to lists for JSON serializability
+    for chunk in chunks:
+        chunk['metadata']['page_numbers'] = sorted(list(chunk['metadata']['page_numbers']))
+    
+    return chunks
+
+# Build final chunks
+final_chunks = create_enhanced_chunks_manual(elements, image_data, table_html, max_chars=2000)
+
+print(f"Created {len(final_chunks)} enhanced chunks")
+
+# Show a sample
+
+sample = final_chunks[5]
+print(f"Pages: {sample['metadata']['page_numbers']}")
+print(f"Elements: {sample['metadata']['element_indices']}")
+print(f"Element types: {[e['type'] for e in sample['elements']]}")
+print(f"\nText preview:\n{sample['text'][:500]}...")
