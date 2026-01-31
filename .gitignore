@@ -23,8 +23,8 @@ desktop.ini
 Data/qdrant_db/
 Data/images/
 Data/figures/
-Data/Extraction.html
-Data/Exploration.pdf
+Extraction.html
+Exploration.pdf
 Data/errors.json
 *.sqlite
 *.sqlite3
