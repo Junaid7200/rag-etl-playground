@@ -29,6 +29,3 @@ notebook exports hosted on GitHub Pages.
    LLAMA_CLOUD_API_KEY=... (optional)
 3) Run the demo
    python main.py
-
-## Notes
-This is a research repo; outputs and dependencies may change.
